@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -107,13 +108,15 @@ def evaluar_una(p: dict, buscador: Buscador) -> dict:
             "citas_verificadas": sum(c.verificada for c in con.citas),
         },
     }
-    log(f"  [{len(_hechas) + 1:>2}/{len(PREGUNTAS)}] sin RAG: {fila['sin_rag']['veredicto']:<11} | "
-        f"con RAG: {fila['con_rag']['veredicto']:<11} | {p['pregunta'][:60]}")
-    _hechas.append(p["id"])
+    with _lock:
+        _hechas.append(p["id"])
+        log(f"  [{len(_hechas):>2}/{len(PREGUNTAS)}] sin RAG: {fila['sin_rag']['veredicto']:<11} | "
+            f"con RAG: {fila['con_rag']['veredicto']:<11} | {p['pregunta'][:60]}")
     return fila
 
 
 _hechas: list[int] = []
+_lock = threading.Lock()
 
 
 def resumir(filas: list[dict], modo: str) -> dict:
