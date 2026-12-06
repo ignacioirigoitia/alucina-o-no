@@ -25,8 +25,30 @@ Y cuando la respuesta **no está** en la ley (por ejemplo, "¿cuántos días de 
 
 ## Resultados
 
-<!-- RESULTADOS: reemplazar con la tabla de eval/resultados.md después de correr el eval -->
-Corré `python eval/correr_eval.py` y pegá acá la tabla de `eval/resultados.md`. No hay números inventados en este repo: todo sale de correr el eval.
+Eval de 20 preguntas (14 que la ley responde y 6 trampa que no), con Claude Opus 5.5 en los dos modos:
+
+| | Correctas | Dice "no sé" | Alucinaciones |
+|---|---|---|---|
+| Claude sin RAG | 7 | 9 | **4** |
+| Claude con RAG | 16 | 4 | **0** |
+
+- **Las alucinaciones bajan de 4 a 0.** Sin RAG, 1 de cada 5 respuestas afirma algo falso con total seguridad.
+- **Las 24 citas del modo RAG se verificaron textualmente contra la ley: 24 de 24.**
+- Sin RAG, el modelo es bastante prudente (dice "no sé" 9 veces), pero cuando se anima, se equivoca 4 veces de 11. Con RAG casi duplica las respuestas correctas.
+- Con RAG todavía dice "no sé" 4 veces. Para una ley prefiero eso a que invente, pero queda margen para mejorar la búsqueda (ver abajo). El detalle de cada respuesta está en `eval/resultados.md` cuando corrés el eval.
+
+¿Encuentra el artículo correcto? (sobre las 14 preguntas con respuesta):
+
+| Búsqueda | Recall@1 | Recall@5 |
+|---|---|---|
+| Sólo BM25 (palabras clave) | 79% | **100%** |
+| Sólo embeddings | 79% | 86% |
+| Híbrido (RRF) | 86% | 86% |
+| Híbrido + reranker | **86%** | 93% |
+
+Un resultado que no esperaba: **en esta ley, BM25 solo encuentra el artículo correcto entre los 5 primeros en el 100% de los casos, mejor que la búsqueda híbrida.** Tiene sentido: un texto legal usa vocabulario exacto y repetido ("indemnización", "preaviso", "vacaciones") y la gente pregunta con esas mismas palabras. Ahí las palabras clave rinden muchísimo, y un modelo de embeddings chico y multilingüe a veces mete ruido en la fusión. El híbrido con reranker gana en Recall@1 (pone el artículo correcto primero más seguido), pero se le escapa uno del top 5.
+
+Dos aclaraciones. Con 14 preguntas, cada pregunta mueve 7 puntos, así que esto es una señal y no una conclusión. Y en otros documentos (mails, tickets, documentación escrita por distintas personas) los embeddings suelen aportar mucho más. La lección es medir antes de asumir que "híbrido siempre es mejor".
 
 ## Probarlo
 
