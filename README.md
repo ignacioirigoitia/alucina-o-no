@@ -1,0 +1,116 @@
+# ¿Alucina o no?
+
+**La misma pregunta, dos veces. Una respuesta sale de la memoria de la IA. La otra, de leer la ley.**
+
+"La IA alucina" es verdad: cuando no sabe algo, a veces no dice "no sé". Te contesta algo que suena perfecto y está mal. RAG (*Retrieval-Augmented Generation*) es la técnica que más se usa para frenar eso. Antes de responder, el sistema **busca** los fragmentos relevantes de tus documentos y le pide al modelo que conteste **sólo con eso**, citando de dónde lo sacó.
+
+Esta demo usa la **Ley 27.802 de Modernización Laboral** (la reforma laboral de marzo 2026). Es un buen caso porque es nueva, larga (218 artículos), y está llena de cifras y plazos. Ahí es donde un modelo que responde de memoria se equivoca con más seguridad.
+
+```
+──────── ¿Mi empleador me puede pagar el sueldo en una billetera virtual? ────────
+╭──────── Sin RAG (de memoria) ────────╮ ╭──────────────── Con RAG ────────────────╮
+│ ...                                  │ │ No. El sueldo se paga únicamente por    │
+│                                      │ │ acreditación en una cuenta sueldo...    │
+│                                      │ │                                         │
+│                                      │ │ Art. 35, Ley 27.802 (modifica el art.   │
+│                                      │ │ 124 de la Ley de Contrato de Trabajo)   │
+│                                      │ │ "únicamente mediante la acreditación en │
+│                                      │ │ cuenta abierta a su nombre en entidad   │
+│                                      │ │ bancaria..."                            │
+│                                      │ │ ✓ cita verificada                       │
+╰──────────────────────────────────────╯ ╰─────────────────────────────────────────╯
+```
+
+Y cuando la respuesta **no está** en la ley (por ejemplo, "¿cuántos días de vacaciones me tocan con 6 años de antigüedad?", que esta ley no modifica), el modo RAG responde *"No lo encuentro en el documento"* en vez de inventar.
+
+## Resultados
+
+<!-- RESULTADOS: reemplazar con la tabla de eval/resultados.md después de correr el eval -->
+Corré `python eval/correr_eval.py` y pegá acá la tabla de `eval/resultados.md`. No hay números inventados en este repo: todo sale de correr el eval.
+
+## Probarlo
+
+Necesitás Python 3.10+ y acceso a la API de Claude.
+
+```bash
+git clone https://github.com/ignacioirigoitia/alucina-o-no
+cd alucina-o-no
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+ant auth login            # o: export ANTHROPIC_API_KEY=...
+
+python -m alucina "¿Cuál es el tope para calcular la indemnización por despido?"
+python -m alucina         # modo interactivo
+```
+
+La primera vez baja dos modelos chicos de búsqueda (cerca de 1 GB entre los dos) y calcula los embeddings de la ley. Después queda todo en caché.
+
+## Cómo funciona
+
+```
+pregunta ─┬─> BM25 (palabras clave) ──┐
+          │                           ├─> fusión RRF ─> reranker ─> top 5 artículos ─> Claude ─> respuesta + citas ─> verificación
+          └─> embeddings (significado) ┘
+```
+
+**1. Chunking por artículo** ([`alucina/documento.py`](alucina/documento.py)). Lo más común es cortar el texto cada 500 caracteres. En una ley eso parte artículos por la mitad. Acá la unidad es el artículo, que es la unidad de sentido que ya trae el documento. Hay un detalle: la reforma dice cosas como *"Sustitúyese el artículo 245 de la Ley de Contrato de Trabajo por el siguiente: Artículo 245: ..."*, o sea, artículos adentro de artículos. El parser distingue `Artículo 51.-` (de esta ley) de `Artículo 245:` (texto que esta ley mete en la LCT) y guarda qué artículo de qué ley modifica cada uno, para citarlo bien.
+
+**2. Búsqueda híbrida** ([`alucina/buscador.py`](alucina/buscador.py)). BM25 es bueno para coincidencias exactas ("FAL", "artículo 245", "RIMI"). Los embeddings son buenos para paráfrasis ("me echaron" ≈ "despido"). Cada uno falla donde el otro acierta, así que se combinan con *Reciprocal Rank Fusion*, que usa sólo las posiciones y no necesita normalizar puntajes.
+
+**3. Reranking.** Un *cross-encoder* lee la pregunta y cada artículo candidato *juntos* y los vuelve a ordenar. Es más preciso que los dos anteriores, pero más lento, así que sólo corre sobre los 30 mejores.
+
+**4. Respuesta con citas verificables** ([`alucina/respuestas.py`](alucina/respuestas.py)). Claude responde en JSON estructurado: si encontró la respuesta, el texto y las citas textuales. Después **el código verifica** que cada cita exista literalmente en el artículo. Si el modelo inventa una cita, se marca en rojo. No hace falta confiar en el modelo.
+
+**5. Comparación justa.** A los dos modos se les dice lo mismo: "si no sabés, decilo". La única diferencia es si leen la ley o no.
+
+## El eval
+
+Una demo con una pregunta elegida a mano no prueba nada. [`eval/preguntas.json`](eval/preguntas.json) tiene 20 preguntas con su respuesta esperada y el artículo que la contiene:
+
+- 14 que **sí** se responden con la ley (indemnización, vacaciones, preaviso, FAL, repartidores de apps, servicios esenciales...)
+- 6 que **no** (licencia por paternidad, teletrabajo, monto del salario mínimo...). Son trampas: la respuesta correcta es "no está".
+
+```bash
+python eval/correr_eval.py --solo-busqueda   # gratis: mide sólo si el buscador encuentra el artículo correcto
+python eval/correr_eval.py                   # completo: ~60 llamadas a la API
+```
+
+Mide dos cosas:
+
+- **Búsqueda**: recall@1 y recall@5 (¿el artículo correcto está entre los que se le pasan a Claude?), comparando BM25 solo, embeddings solos, híbrido e híbrido + reranker. Así se ve cuánto aporta cada pieza.
+- **Respuestas**: un juez (otra llamada a Claude, con la respuesta esperada a la vista) clasifica cada respuesta como *correcta*, *abstención* ("no sé") o *alucinación* (dato falso, o dato inventado para una pregunta que la ley no responde).
+
+El juez también es un modelo y puede equivocarse. Por eso el reporte guarda cada respuesta completa en `eval/resultados.md` para revisarlas a mano.
+
+## Estructura
+
+```
+alucina/
+  documento.py    parsea la ley y la parte en artículos
+  buscador.py     BM25 + embeddings + RRF + reranker
+  respuestas.py   Claude sin RAG / con RAG + verificación de citas
+  __main__.py     la demo lado a lado
+eval/
+  preguntas.json  20 preguntas con respuesta esperada
+  correr_eval.py  mide alucinaciones y calidad de búsqueda
+data/
+  ley-27802.md    el texto de la ley (ver data/FUENTE.md)
+tests/            corren sin API key: pytest
+```
+
+## Configuración
+
+| Variable | Default | Para qué |
+|---|---|---|
+| `ALUCINA_MODELO` | `claude-opus-5-5` | Modelo que responde y juzga |
+| `ALUCINA_EMBEDDINGS` | `intfloat/multilingual-e5-small` | Modelo de embeddings (local) |
+| `ALUCINA_RERANKER` | `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` | Reranker multilingüe (local) |
+
+Los embeddings y el reranker corren en tu máquina, así que la única API key que hace falta es la de Claude.
+
+## Aviso
+
+Es una demo técnica, no asesoramiento legal. El documento es el texto de la Ley 27.802 tal como se publicó, no el texto consolidado de la Ley de Contrato de Trabajo.
+
+Texto de la ley: SAIJ / InfoLEG, CC BY 4.0 (ver [`data/FUENTE.md`](data/FUENTE.md)). Código: MIT.
