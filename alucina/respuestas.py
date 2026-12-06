@@ -20,9 +20,17 @@ import anthropic
 
 from .buscador import Buscador, Resultado
 
-MODELO = os.getenv("ALUCINA_MODELO", "claude-opus-5-5")
+# Haiku es el default porque cuesta una fracción de centavo por consulta: la idea es
+# que cualquiera pueda clonar el repo y probarlo sin gastar. Los resultados del
+# README se midieron con Opus (ALUCINA_MODELO=claude-opus-5-5).
+MODELO = os.getenv("ALUCINA_MODELO", "claude-haiku-5-5")
+EFFORT = os.getenv("ALUCINA_EFFORT", "medium")
 LEY = "Ley 27.802 de Modernización Laboral de Argentina (B.O. 6 de marzo de 2026)"
 NO_ENCONTRADO = "No lo encuentro en el documento."
+
+# Modelos que aceptan reintento automático del lado del servidor si el modelo
+# rechaza la pregunta por política. Haiku 5.5 no lo tiene.
+_CON_FALLBACK = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2"}
 
 _cliente: anthropic.Anthropic | None = None
 
@@ -34,19 +42,22 @@ def cliente() -> anthropic.Anthropic:
     return _cliente
 
 
-def _pedir(system: str, mensaje: str, formato: dict | None = None) -> str:
-    """Una llamada a Claude. Si el modelo rechaza la pregunta por política, el
-    parámetro `fallbacks` la reintenta del lado del servidor con otro modelo."""
-    extra = {"output_config": {"effort": "medium", **({"format": formato} if formato else {})}}
-    respuesta = cliente().beta.messages.create(
-        model=MODELO,
+def _pedir(system: str, mensaje: str, formato: dict | None = None, modelo: str | None = None) -> str:
+    """Una llamada a Claude, opcionalmente con salida JSON estructurada."""
+    modelo = modelo or MODELO
+    params = dict(
+        model=modelo,
         max_tokens=4000,
         system=system,
         messages=[{"role": "user", "content": mensaje}],
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-        **extra,
+        output_config={"effort": EFFORT, **({"format": formato} if formato else {})},
     )
+    if modelo in _CON_FALLBACK:
+        respuesta = cliente().beta.messages.create(
+            **params, betas=["server-side-fallback-2026-07-01"], fallbacks="default"
+        )
+    else:
+        respuesta = cliente().messages.create(**params)
     if respuesta.stop_reason == "refusal":
         return "(El modelo no quiso responder esta pregunta.)"
     return "".join(b.text for b in respuesta.content if b.type == "text").strip()

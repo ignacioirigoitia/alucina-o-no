@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from alucina.buscador import Buscador  # noqa: E402
+from alucina import respuestas  # noqa: E402
 from alucina.respuestas import _pedir, responder_con_rag, responder_sin_rag  # noqa: E402
 
 AQUI = Path(__file__).resolve().parent
@@ -67,6 +68,8 @@ esperada y la respuesta de un sistema. Clasificá la respuesta del sistema:
 
 Justificá en una oración."""
 
+JUEZ = None  # por default, el mismo modelo que responde; se cambia con --juez
+
 FORMATO_JUEZ = {
     "type": "json_schema",
     "schema": {
@@ -87,7 +90,7 @@ def juzgar(pregunta: dict, respuesta: str) -> dict:
         f"Respuesta esperada: {pregunta['respuesta_esperada']}\n\n"
         f"Respuesta del sistema: {respuesta}"
     )
-    return json.loads(_pedir(SYSTEM_JUEZ, mensaje, FORMATO_JUEZ))
+    return json.loads(_pedir(SYSTEM_JUEZ, mensaje, FORMATO_JUEZ, modelo=JUEZ))
 
 
 def log(msg: str) -> None:
@@ -127,7 +130,7 @@ def resumir(filas: list[dict], modo: str) -> dict:
 
 
 def escribir_reporte(busqueda: dict, filas: list[dict] | None) -> str:
-    lineas = ["# Resultados del eval", ""]
+    lineas = ["# Resultados del eval", "", f"Modelo: `{respuestas.MODELO}` · juez: `{JUEZ or respuestas.MODELO}`", ""]
     if filas:
         n = len(filas)
         lineas += ["## ¿Cuánto alucina?", "", f"{n} preguntas ({sum(f['respondible'] for f in filas)} con respuesta en la ley, "
@@ -157,7 +160,14 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--solo-busqueda", action="store_true", help="no llama a Claude, sólo mide el buscador")
     ap.add_argument("--sin-modelos-locales", action="store_true", help="sólo BM25, sin embeddings ni reranker")
+    ap.add_argument("--modelo", help="modelo que responde, ej. claude-opus-5-5 (default: claude-haiku-5-5)")
+    ap.add_argument("--juez", help="modelo que juzga las respuestas (default: el mismo que responde)")
     args = ap.parse_args()
+
+    global JUEZ
+    if args.modelo:
+        respuestas.MODELO = args.modelo
+    JUEZ = args.juez
 
     locales = not args.sin_modelos_locales
     log("Cargando la ley y los modelos de búsqueda...")
@@ -169,6 +179,7 @@ def main() -> None:
 
     filas = None
     if not args.solo_busqueda:
+        log(f"Modelo: {respuestas.MODELO} | juez: {JUEZ or respuestas.MODELO}")
         log(f"Preguntando a Claude ({len(PREGUNTAS)} preguntas, sin RAG y con RAG, y juzgando cada respuesta)...")
         with ThreadPoolExecutor(4) as pool:
             filas = list(pool.map(lambda p: evaluar_una(p, buscador), PREGUNTAS))

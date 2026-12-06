@@ -25,7 +25,7 @@ Y cuando la respuesta **no está** en la ley (por ejemplo, "¿cuántos días de 
 
 ## Resultados
 
-Eval de 20 preguntas (14 que la ley responde y 6 trampa que no), con Claude Opus 5.5 en los dos modos:
+Eval de 20 preguntas (14 que la ley responde y 6 trampa que no). Estos números se midieron con **Claude Opus 5.5** (`--modelo claude-opus-5-5`), respondiendo y juzgando. El repo usa Haiku por default para que probarlo sea casi gratis (ver [Costos](#costos)):
 
 | | Correctas | Dice "no sé" | Alucinaciones |
 |---|---|---|---|
@@ -68,6 +68,8 @@ python -m alucina "¿Cuál es el tope para calcular la indemnización por despid
 python -m alucina         # modo interactivo
 ```
 
+Por default usa **Claude Haiku 5.5**, el modelo más barato. Para usar otro: `ALUCINA_MODELO=claude-opus-5-5 python -m alucina "..."`.
+
 La primera vez baja dos modelos chicos de búsqueda (cerca de 1 GB entre los dos) y calcula los embeddings de la ley. Después queda todo en caché.
 
 ## Cómo funciona
@@ -97,7 +99,8 @@ Una demo con una pregunta elegida a mano no prueba nada. [`eval/preguntas.json`]
 
 ```bash
 python eval/correr_eval.py --solo-busqueda   # gratis: mide sólo si el buscador encuentra el artículo correcto
-python eval/correr_eval.py                   # completo: ~60 llamadas a la API
+python eval/correr_eval.py                   # completo con Haiku: 80 llamadas, menos de 5 centavos de dólar
+python eval/correr_eval.py --modelo claude-opus-5-5   # como se midieron los resultados de arriba
 ```
 
 Mide dos cosas:
@@ -127,11 +130,23 @@ tests/            corren sin API key: pytest
 
 | Variable | Default | Para qué |
 |---|---|---|
-| `ALUCINA_MODELO` | `claude-opus-5-5` | Modelo que responde y juzga |
+| `ALUCINA_MODELO` | `claude-haiku-5-5` | Modelo que responde (y juzga, salvo `--juez`) |
+| `ALUCINA_EFFORT` | `medium` | Cuánto piensa el modelo (`low` a `max`) |
 | `ALUCINA_EMBEDDINGS` | `intfloat/multilingual-e5-small` | Modelo de embeddings (local) |
 | `ALUCINA_RERANKER` | `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` | Reranker multilingüe (local) |
 
 Los embeddings y el reranker corren en tu máquina, así que la única API key que hace falta es la de Claude.
+
+## Costos
+
+Los embeddings y el reranker corren en tu máquina y no cuestan nada. Lo único que se paga es Claude. Haiku 5.5 sale USD 0,10 por millón de tokens de entrada y USD 0,50 por millón de salida. Una comparación lado a lado manda unos 5.000 tokens (los artículos encontrados + la pregunta), así que:
+
+| | Haiku 5.5 (default) | Opus 5.5 |
+|---|---|---|
+| Una pregunta en la demo (sin RAG + con RAG) | ~USD 0,001 | ~USD 0,04 |
+| Eval completo (20 preguntas × 4 llamadas) | menos de USD 0,05 | ~USD 1,50 |
+
+Son estimaciones: el costo real depende de cuánto piense el modelo en cada respuesta. La key se saca en [console.anthropic.com](https://console.anthropic.com/settings/keys) y se paga por uso, aparte de cualquier suscripción a Claude.
 
 ## Aviso
 
