@@ -89,11 +89,15 @@ def juzgar(pregunta: dict, respuesta: str) -> dict:
     return json.loads(_pedir(SYSTEM_JUEZ, mensaje, FORMATO_JUEZ))
 
 
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
 def evaluar_una(p: dict, buscador: Buscador) -> dict:
     sin = responder_sin_rag(p["pregunta"])
     con = responder_con_rag(p["pregunta"], buscador)
     texto_con = con.respuesta + "".join(f"\n[Art. {c.articulo}] {c.texto_literal}" for c in con.citas)
-    return {
+    fila = {
         **p,
         "sin_rag": {"respuesta": sin, **juzgar(p, sin)},
         "con_rag": {
@@ -103,6 +107,13 @@ def evaluar_una(p: dict, buscador: Buscador) -> dict:
             "citas_verificadas": sum(c.verificada for c in con.citas),
         },
     }
+    log(f"  [{len(_hechas) + 1:>2}/{len(PREGUNTAS)}] sin RAG: {fila['sin_rag']['veredicto']:<11} | "
+        f"con RAG: {fila['con_rag']['veredicto']:<11} | {p['pregunta'][:60]}")
+    _hechas.append(p["id"])
+    return fila
+
+
+_hechas: list[int] = []
 
 
 def resumir(filas: list[dict], modo: str) -> dict:
@@ -146,11 +157,16 @@ def main() -> None:
     args = ap.parse_args()
 
     locales = not args.sin_modelos_locales
+    log("Cargando la ley y los modelos de búsqueda...")
+    if locales:
+        log("  (la primera vez baja ~1 GB de modelos de HuggingFace: puede tardar varios minutos)")
     buscador = Buscador(usar_denso=locales, usar_reranker=locales)
+    log("Midiendo la búsqueda...")
     busqueda = eval_busqueda(buscador)
 
     filas = None
     if not args.solo_busqueda:
+        log(f"Preguntando a Claude ({len(PREGUNTAS)} preguntas, sin RAG y con RAG, y juzgando cada respuesta)...")
         with ThreadPoolExecutor(4) as pool:
             filas = list(pool.map(lambda p: evaluar_una(p, buscador), PREGUNTAS))
         (AQUI / "resultados.json").write_text(json.dumps(filas, ensure_ascii=False, indent=2), encoding="utf-8")
