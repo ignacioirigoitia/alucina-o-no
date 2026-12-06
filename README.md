@@ -30,12 +30,14 @@ Corré `python eval/correr_eval.py` y pegá acá la tabla de `eval/resultados.md
 
 ## Probarlo
 
-Necesitás Python 3.10+ y acceso a la API de Claude.
+Necesitás **Python 3.10 o más nuevo** y acceso a la API de Claude.
+
+> En Mac, el `python3` que viene con el sistema es 3.9 y con ese no anda: pip no encuentra el SDK de Anthropic. Fijate con `python3 --version`. Si te da 3.9, instalá uno nuevo con `brew install python@3.12` y usá `python3.12` para crear el entorno.
 
 ```bash
 git clone https://github.com/ignacioirigoitia/alucina-o-no
 cd alucina-o-no
-python -m venv .venv && source .venv/bin/activate
+python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 ant auth login            # o: export ANTHROPIC_API_KEY=...
